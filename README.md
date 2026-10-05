@@ -23,20 +23,25 @@ Census Bureau demonstrated this against its own 2010 published tables.
 Veil Analytics replaces that hope with a bound. A data owner uploads a
 sensitive dataset and declares how it may be released. Analysts ask aggregate
 questions. Every answer comes back with calibrated random noise, an honest
-statement of its uncertainty, and a permanent deduction from a fixed privacy
-budget. When the budget is gone, the dataset stops answering.
+statement of its uncertainty, and a permanent deduction from a finite privacy
+budget set by the data owner. When the budget is gone, the dataset stops
+answering — extending it is a deliberate, audited owner decision, never a side
+effect of querying.
 
 **Core properties**
 
-- **(ε, δ)-differential privacy** — Laplace, Gaussian, and exponential
-  mechanisms, with Gaussian calibrated by the Balle–Wang (2018) analytic
-  method rather than the classical bound that silently under-noises above ε = 1
+- **(ε, δ)-differential privacy** — Laplace and Gaussian mechanisms, with
+  integer-valued Laplace releases drawn from an exact discrete sampler (free of
+  the floating-point leakage that affects naive samplers) and Gaussian noise
+  calibrated by the Balle–Wang (2018) analytic method rather than the classical
+  bound that silently under-noises above ε = 1; `dp-core` also provides the
+  exponential mechanism and report-noisy-max
 - **Entity-level privacy** — noise calibrated to a *person*, not a *row*, via
   configurable contribution bounding
 - **Enforced budget** — spend is atomic, happens inside a Postgres transaction
   before data is touched, and is never refunded
-- **Honest uncertainty** — every release states its error, and flags results
-  where the noise dominates the signal
+- **Honest uncertainty** — every release states its error, and a bounded mean
+  whose noise swamps its public bounds is flagged as uninformative
 - **Non-disclosive audit** — column names and epsilon are recorded; filter
   values never are
 - **Server-only execution** — data is encrypted at rest and decrypted only
@@ -48,10 +53,21 @@ budget. When the budget is gone, the dataset stops answering.
 
 ## Screenshots
 
-| Compose a release | Released answer |
-| --- | --- |
-| ![Composer](docs/screenshots/06-composer-grouped-count.png) | ![Result](docs/screenshots/07-release-grouped-count.png) |
-| Cost, privacy unit, and expected error shown **before** any budget is spent | Noisy counts with per-group uncertainty and full release provenance |
+<p align="center">
+  <img src="docs/screenshots/06-composer-grouped-count.png" alt="Composing a grouped-count release" width="760">
+</p>
+<p align="center">
+  <b>Compose a release</b> — cost, privacy unit, and suppression threshold are shown <b>before</b> any budget is spent.
+</p>
+
+<br>
+
+<p align="center">
+  <img src="docs/screenshots/07-release-grouped-count.png" alt="A released grouped count with per-group uncertainty" width="540">
+</p>
+<p align="center">
+  <b>Released answer</b> — noisy counts with per-group uncertainty and full release provenance.
+</p>
 
 ---
 
@@ -68,13 +84,14 @@ Next.js API routes ─────────────────► Supaba
     │  x-worker-token
     ▼
 Python analytics worker (FastAPI · DuckDB · PyArrow)
-    │  decrypt → restrict → contribution-bound → aggregate → add noise
+    │  decrypt → contribution-bound → restrict & filter → aggregate → add noise
     ▼
 Encrypted Parquet (Fernet at rest)
 ```
 
-The web tier never sees raw data. The worker is the only component that
-decrypts, and it returns only noisy aggregates.
+The web tier never stores or queries raw data: uploads pass straight through
+to the worker, which encrypts them before storage. The worker is the only
+component that decrypts, and query results leave it only as noisy aggregates.
 
 ### Repository layout
 
@@ -86,8 +103,7 @@ decrypts, and it returns only noisy aggregates.
 | `packages/query-ir/` | Query intermediate representation and SQL compiler |
 | `packages/dp-audit/` | Attack simulations — reconstruction, membership inference |
 | `supabase/` | SQL schema and migrations |
-| `db/` | Alembic migration environment |
-| `docs/` | Architecture, privacy model, threat model, user guide |
+| `docs/` | Privacy model, user guide, screenshots |
 
 ---
 
@@ -96,7 +112,7 @@ decrypts, and it returns only noisy aggregates.
 | Requirement | Version | Notes |
 | --- | --- | --- |
 | Node.js | 20+ | |
-| Python | 3.11+ | 3.13 tested |
+| Python | 3.12+ | 3.13 tested |
 | Supabase project | — | free tier is sufficient |
 
 ---
@@ -106,7 +122,7 @@ decrypts, and it returns only noisy aggregates.
 ### 1. Clone and install
 
 ```bash
-git clone <your-repo-url> && cd privacy-analytics-platform
+git clone https://github.com/JawadGigyani/Veil-Analytics.git && cd Veil-Analytics
 npm install
 ```
 
@@ -115,8 +131,11 @@ python -m venv services/venv
 ```
 
 ```bash
-services/venv/Scripts/python.exe -m pip install -r services/analytics-worker/requirements.txt
+services/venv/Scripts/python.exe -m pip install -e "packages/dp-core[dev]" -e "packages/query-ir[dev]" -e "packages/dp-audit[dev]" -e "services/analytics-worker[dev]"
 ```
+
+This installs the worker together with its local `dp-core` and `query-ir`
+packages and the test dependencies.
 
 > On macOS/Linux use `services/venv/bin/python` throughout.
 
@@ -139,9 +158,6 @@ supabase/migration-009-bootstrap-idempotency.sql
 
 > ⚠️ Order matters. Migration 007 drops and recreates `reserve_privacy_budget`
 > with a new signature — applying 008 without 007 breaks every query.
-
-An Alembic environment is also provided in `db/` if you prefer managed
-migrations against a direct Postgres connection.
 
 ### 3. Configure environment
 
@@ -208,27 +224,4 @@ is what makes contribution bounding meaningful.
 
 The [user guide](docs/USER_GUIDE.md#6-loading-a-dataset) gives every field
 value needed to load it.
-
----
-
-## Testing
-
-```bash
-npm test
-```
-
-```bash
-services/venv/Scripts/python.exe scripts/run_tests.py
-```
-
-**530 tests** — 205 dp-core, 151 analytics-worker, 78 query-ir, 53 dp-audit,
-43 frontend. Property-based tests (Hypothesis) cover the mechanism invariants;
-`packages/dp-audit` contains reconstruction and membership-inference attack
-simulations used to validate the guarantees empirically.
-
-```bash
-npx tsc --noEmit && npm run lint
-```
-
-
 
